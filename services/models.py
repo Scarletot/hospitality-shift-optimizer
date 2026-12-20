@@ -30,8 +30,8 @@ class Employee:
     
     employee_position: str = "full_time"
     worker_fatigue: float = 0.0
-    
-    requested_days_off: list[bool] = field(default_factory=lambda: [False] * 7)
+
+    requested_days: list[str] = field(default_factory=lambda: ['-'] * 7)
     
     employee_preferences: dict[str, float] = field(
         default_factory=lambda: {
@@ -64,11 +64,14 @@ class Employee:
         )
         return dict(sorted(filtered,key=lambda item: self.employee_preferences.get(item[0], 0.0),reverse=True,)
     )
+    
     specialization_weight: float = field(init=False)
+    booked_days: list[bool] = field(init=False)
 
     def __post_init__(self) -> None:
         n_roles = sum(1 for allowed in self.allowed_roles.values() if allowed)
         self.specialization_weight = 1.0 / n_roles if n_roles > 0 else 0.0
+        self.booked_days = [day != '-' for day in self.requested_days]
 
 class ApplyLevel(IntEnum):
     BASIC = 1

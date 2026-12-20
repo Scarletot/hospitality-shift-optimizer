@@ -1,17 +1,13 @@
 from services.models import Employee
 from services.constants import DEFAULT_SHIFTS
-from visualizer.visualizer import plot_penalty_history
 from services.evaluate import evaluate_matrix
-from data.sample_employees import TEST_EMPLOYEES
 import random, math
 
 
-random.seed(41)
 
 def generate_soft_schedule(employee: Employee) -> list:
-    """Логіка генерації за м'якими правилами"""
     available_shifts = employee.get_available_shifts(DEFAULT_SHIFTS)
-    personal_schedule = ["-","-","-","-","-","-","-"]
+    personal_schedule = employee.requested_days.copy()
     limit = 2 if employee.employee_position == "full_time" else 4
     fatigue = employee.worker_fatigue
     best_shift = next(
@@ -22,33 +18,42 @@ def generate_soft_schedule(employee: Employee) -> list:
         ),
         None,
     )
-    for num_day in range(7):
-        planned_off = personal_schedule.count("OFF") + sum(employee.requested_days_off[num_day:])
-        use_all_off = planned_off >= limit
 
+    for num_day in range(7):
+        requested = employee.requested_days[num_day]
+        if requested == "OFF":
+            fatigue = max(0.0, fatigue - 0.25)
+            continue
+        if requested != "-":
+            fatigue += DEFAULT_SHIFTS[requested].fatigue
+            continue
+        planned_off = personal_schedule.count("OFF")
+        use_all_off = planned_off >= limit
         is_rested = fatigue <= 0.5 or use_all_off
         is_day_before_off = (
             num_day > 0
             and personal_schedule[num_day - 1] == "OFF"
             and not use_all_off
         )
-        if best_shift and not employee.requested_days_off[num_day] and is_rested and not is_day_before_off:
+        if best_shift and is_rested and not is_day_before_off:
             shift_name, shift_config = best_shift
             personal_schedule[num_day] = shift_name
             fatigue += shift_config.fatigue
         else:
             personal_schedule[num_day] = "OFF"
             fatigue = max(0.0, fatigue - 0.25)
+
     return personal_schedule
 
 
 
-def optimize_schedule(employees: list[Employee], K: int = 20000):
+def optimize_schedule(employees: list[Employee], K: int = 40000, seed = None):
+    if seed is not None:
+        random.seed(seed)
     matrix = [generate_soft_schedule(emp) for emp in employees]
     current_energy = evaluate_matrix(matrix, employees)
     best_energy = current_energy
     best_matrix = [row[:] for row in matrix]
-
     history_delta = []
     history = []
 
@@ -63,10 +68,10 @@ def optimize_schedule(employees: list[Employee], K: int = 20000):
         for i, emp in enumerate(employees)
         if len(valid_options[i]) > 1
         for day in range(7)
-        if not emp.requested_days_off[day]
+        if not emp.booked_days[day]
     ]
     mutable_days_by_emp = [
-        [day for day in range(7) if not emp.requested_days_off[day]]
+        [day for day in range(7) if not emp.booked_days[day]]
         for emp in employees
     ]
     row_swap_emps = [i for i, days in enumerate(mutable_days_by_emp) if len(days) >= 2]
@@ -108,8 +113,8 @@ def optimize_schedule(employees: list[Employee], K: int = 20000):
                 s_i, s_j = matrix[i][day], matrix[j][day]
                 if (
                     s_i != s_j
-                    and not employees[i].requested_days_off[day]
-                    and not employees[j].requested_days_off[day]
+                    and not employees[i].booked_days[day]
+                    and not employees[j].booked_days[day]
                     and s_j in valid_sets[i]
                     and s_i in valid_sets[j]
                 ):
@@ -170,11 +175,29 @@ def optimize_schedule(employees: list[Employee], K: int = 20000):
         temperature *= alpha
 
     dict_best_matrix = {
-        emp.name: row[:]
-        for emp, row in zip(employees, best_matrix)
+        emp.name: row[:] for emp, row in zip(employees, best_matrix)
     }
-    plot_penalty_history(history)
-    return dict_best_matrix, best_energy[1]
+
+    return dict_best_matrix, best_energy, history
 
 
-res = optimize_schedule(TEST_EMPLOYEES)
+def find_best_schedule(
+    employees: list[Employee],
+    runs: int = 5,
+    K: int = 40_000,
+    base_seed: int | None = None,
+):
+    best_result = None
+    best_key = (float("inf"), float("inf"))
+
+    for i in range(runs):
+        run_seed = None if base_seed is None else base_seed + i
+        result = optimize_schedule(employees, K=K, seed=run_seed)
+        penalty, hard_violations = result[1]
+        key = (hard_violations, penalty)
+
+        if key < best_key:
+            best_key = key
+            best_result = result
+
+    return best_result
